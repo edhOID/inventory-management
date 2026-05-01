@@ -134,6 +134,82 @@ If you'd like, I can now:
 
 Tell me which of those you'd like me to create next.
 
+### Visual Diagrams
+
+Below are compact Mermaid diagrams for the sections above — paste them into the corresponding subsections for quick visual reference.
+
+Repo layout (Overview)
+
+```mermaid
+flowchart LR
+	client[client/ - Next.js]
+	server[server/ - Node + Prisma]
+	infra[infra-deployment/ - terraform roots]
+	client -->|depends on| server
+	server -->|uses| infra
+	infra -->|modules: rds, ecr, vpc| infra
+```
+
+Important files / roots
+
+```mermaid
+flowchart LR
+	backend[backend-infra/main.tf]
+	rds_mod[rds module]
+	ecr_mod[ecr module]
+	frontend_root[frontend-infra/]
+	network_root[network-infra/]
+
+	backend --> rds_mod
+	backend --> ecr_mod
+	frontend_root -->|hosting| infra
+	network_root -->|vpc outputs| backend
+```
+
+Example module contract — `rds`
+
+```mermaid
+flowchart LR
+	subgraph rds_mod["infra-deployment/.../modules/rds"]
+		inputs[[Inputs:<br/>• subnet_ids (list)<br/>• db_username<br/>• db_password (sensitive)]]
+		module[RDS Module]
+		outputs[[Outputs:<br/>• endpoint]]
+	end
+	inputs --> module --> outputs
+```
+
+Backend notes (local dev + runtime)
+
+```mermaid
+flowchart LR
+	local_dev[Local dev: Docker Postgres]
+	server[server/ (Node/Express)]
+	prisma[Prisma ORM]
+	rds[RDS (prod)]
+
+	local_dev --> prisma --> server
+	server -->|prod| rds
+	server --> s3[S3 (assets)]
+```
+
+CI / CD (recommended)
+
+```mermaid
+flowchart LR
+	push[Push to GitHub]
+	terraform[.github/workflows/terraform.yml]
+	frontend_ci[.github/workflows/frontend.yml]
+	backend_ci[.github/workflows/backend.yml]
+	ecr[ECR]
+	s3[S3 / CloudFront]
+	ecs[ECS / Fargate / EKS]
+
+	push --> terraform
+	push --> frontend_ci --> s3
+	push --> backend_ci --> ecr --> ecs
+	terraform -->|plan / apply| infra[network/backend/frontend roots]
+```
+
 ---
 
 ## Quick links
