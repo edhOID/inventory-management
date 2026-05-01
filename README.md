@@ -1,27 +1,43 @@
 # Inventory Management — Project Overview
 
-This repository is an inventory management web application (tutorial origin), packaged here as a working project with application code, deployment notes, and infrastructure guidance. The goal of this documentation is to make the project reproducible, maintainable, and ready to be deployed via Terraform + CI/CD in AWS.
+This repository is an inventory management web application with example Terraform roots, a Node/Next.js application, and CI/CD guidance. The README below uses GitHub-renderable Mermaid diagrams for clear architecture visualization and links to the infra examples under `infra-deployment/`.
 
-## Architecture Diagrams
+## Diagrams (rendered with Mermaid)
 
-These diagrams are provided as Mermaid blocks that GitHub renders in README files.
-
-**Overall Architecture**
+### Overall Architecture
 
 ```mermaid
 flowchart LR
-	User["User (Browser / Mobile)"] -->|HTTPS| CDN["CDN / CloudFront / Vercel"]
-	CDN --> Frontend["Next.js Frontend"]
-	Frontend -->|API calls| APIGW["API Gateway / ALB"]
-	APIGW --> Backend["Backend (ECS / EC2 / Fargate / EKS)"]
-	Backend --> DB["Postgres (RDS)"]
-	Backend --> S3["S3 (assets/uploads)"]
-	Backend --> ECR["ECR (container images)"]
+	subgraph Client
+		U["User (Browser / Mobile)"]
+	end
+
+	subgraph Edge
+		CDN["CDN / CloudFront / Vercel"]
+	end
+
+	subgraph App
+		F["Next.js Frontend"]
+		API["API (ALB / API Gateway)"]
+		B["Backend (ECS / Fargate / EKS)"]
+	end
+
+	subgraph Data
+		DB["RDS (Postgres)"]
+		S3["S3 (assets/uploads)"]
+		ECR["ECR (images)"]
+	end
+
+	U -->|HTTPS| CDN --> F
+	F -->|HTTPS / JSON| API --> B
+	B --> DB
+	B --> S3
+	CI["CI/CD (GitHub Actions)"] --> ECR --> B
 	DNS["Route53 / DNS"] --> CDN
-	DNS --> APIGW
+	DNS --> API
 ```
 
-**Infrastructure Layer**
+### Infrastructure Layer (logical)
 
 ```mermaid
 flowchart TB
@@ -32,180 +48,99 @@ flowchart TB
 		ALB --> ECS["ECS / EC2 / Fargate / EKS (private subnets)"]
 		ECS --> RDS["RDS (Postgres) (private)"]
 		ECS --> S3["S3 (assets)"]
-		CI["CI/CD"] --> ECR["ECR (images)"]
-		ECR --> ECS
+		CI["CI/CD (Actions)"] --> ECR["ECR (images)"] --> ECS
 	end
 ```
 
-**Frontend Layer**
+### Frontend Flow
 
 ```mermaid
 sequenceDiagram
 	participant Browser as Browser
 	participant CDN as CDN/Hosting
-	participant Frontend as Frontend\n(Next.js)
+	participant Frontend as Next.js
 	participant API as Backend API
 
-	Browser->>CDN: GET HTML/CSS/JS
-	CDN-->>Browser: 200 OK (assets)
-	Browser->>API: XHR/Fetch (JSON)
-	API-->>Browser: JSON responses
+	Browser->>CDN: Request page / assets
+	CDN-->>Browser: HTML, CSS, JS (cached)
+	Browser->>API: Fetch / GraphQL / JSON
+	API-->>Browser: JSON response
 ```
 
-**Backend Layer**
+### Backend & CI/CD
 
 ```mermaid
 flowchart LR
-	CI["CI/CD (build & push)"] -->|push image| ECR["ECR"]
-	ECR -->|deploy| Deploy["ECS / EC2 / Fargate"]
-	Deploy --> Service["App Service (Node/Express)"]
-	Service --> Prisma["Prisma ORM"]
-	Prisma --> RDS["RDS (Postgres)"]
-	Service --> S3["S3 (uploads/assets)"]
+	CI["CI/CD (build/test)"] -->|push image| ECR["ECR"]
+	ECR -->|deploy| ECS["ECS / Fargate / EKS"]
+	ECS --> Service["App (Node/Express)"]
+	Service --> Prisma["Prisma ORM"] --> RDS
+	Service --> S3
 	Service --> Secrets["Secrets Manager / SSM"]
 ```
 
 ---
 
 ## Architecture & Implementation
-│                                           │ Backend (ECS/EC2/  │                      │    │
-│                                           │ Fargate / EKS)     │                      │    │
-│                                           └────────────────────┘                      │    │
-│                                                    │  │  │                              │    │
-│                         ┌──────────────────────────┬─┴──┴──────────┬───────────────────┘    │
-│                         │                          │             │    │                         │
-│                   ┌──────────┐               ┌──────────┐   ┌──────────┐                    │
-│                   │  RDS     │               │   S3     │   │   ECR    │                    │
-│                   │(Postgres)│               │(assets)  │   │(images)  │                    │
-│                   └──────────┘               └──────────┘   └──────────┘                    │
-│                                                                                         │
-└─────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
-Infrastructure Layer (networking & infra services)
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────────────┐
-│                                  Infrastructure Layer (AWS)                             │
-│                                                                                         │
-│  VPC (multi-AZ)                                                                         │
-│  ┌────────────────────┐   ┌────────────────────┐   ┌────────────────────┐              │
-│  │ Public Subnets     │   │ Private Subnets    │   │ Isolated Subnets   │              │
-│  │ (ALB, NAT GW)      │   │ (ECS/EKS, Fargate) │   │ (RDS)              │              │
-│  └────────────────────┘   └────────────────────┘   └────────────────────┘              │
-│       │                         │                        │                              │
-│       ▼                         ▼                        ▼                              │
-│  ┌──────────┐              ┌──────────┐            ┌──────────┐                         │
-│  │ ALB /    │─────────────▶│ ECS /    │───────────▶│  RDS     │                         │
-│  │ API GW   │              │ Services │            │ (DB)     │                         │
-│  └──────────┘              └──────────┘            └──────────┘                         │
-│       │                         │                        │                              │
-│       │                         ▼                        │                              │
-│  ┌──────────┐              ┌──────────┐            ┌──────────┐                         │
-│  │ Route53  │─────────────▶│ ACM Cert │───────────▶│  S3 /    │                         │
-│  │ (DNS)    │              │ (TLS)    │            │  ECR     │                         │
-│  └──────────┘              └──────────┘            └──────────┘                         │
-└─────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
-Frontend Layer
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────────────┐
-│                                    Frontend Layer                                       │
-│                                                                                         │
-│  Browser / Client                                                                       │
-│    ┌──────────────────────────┐                                                           │
-│    │ CDN / CloudFront / Vercel │                                                           │
-│    └──────────────────────────┘                                                           │
-│             │                                                                          │
-│             ▼                                                                          │
-│    ┌──────────────────────────┐                                                          │
-│    │ Next.js (SSR / SSG / API) │                                                          │
-│    └──────────────────────────┘                                                          │
-│             │                                                                          │
-│             ▼                                                                          │
-│    ┌──────────────────────────┐                                                          │
-│    │ Calls Backend API (HTTPS) │                                                          │
-│    └──────────────────────────┘                                                          │
-└─────────────────────────────────────────────────────────────────────────────────────────┘
-```
----
-
-## Architecture & Implementation
 
 ### Overview
 
-This section documents key architecture decisions and the primary implementation files you can use or extend when implementing the Terraform-based infrastructure and backend/frontend services.
+This section documents key architecture choices and the primary implementation files you can use or extend. The repo follows this layout:
 
-### New / Important Files (planned)
+- `client/` — Next.js frontend
+- `server/` — Node backend with Express + Prisma
+- `infra-deployment/` — Terraform example roots and modules (backend-infra, frontend-infra, network-infra)
 
-The examples below follow the repository layout under `infra-deployment/` and the application code in `client/` and `server/`.
+### Important files / roots
 
-- `infra-deployment/backend-infra/main.tf`
-	- Root Terraform composition that calls modules like `rds`, `ecr`, and `ecs-service`.
+- `infra-deployment/backend-infra/main.tf` — Root composition that calls modules such as `rds`, `ecr`, and `ecs-service`.
+- `infra-deployment/backend-infra/modules/rds/` — Example RDS module (Postgres).
+- `infra-deployment/backend-infra/modules/ecr/` — Example ECR module.
+- `infra-deployment/frontend-infra/` — Example root for hosting (S3/CloudFront or Vercel guidance).
+- `infra-deployment/network-infra/modules/vpc/` — Example VPC + subnets module.
 
-- `infra-deployment/backend-infra/modules/rds/main.tf`
-	- Provisions a Postgres instance (RDS). Inputs: `subnet_ids`, `db_username`, `db_password`. Output: `endpoint`.
+### Example module contract — `rds`
 
-- `infra-deployment/backend-infra/modules/ecr/main.tf`
-	- Creates an ECR repository to host built backend images. Inputs: `name_prefix`, `environment`. Output: `repository_url`.
-
-- `infra-deployment/frontend-infra/main.tf` (example)
-	- Composes `s3-website`, `cloudfront`, `acm` modules. CI uploads built static assets.
-
-- `infra-deployment/network-infra/modules/vpc/main.tf` (example)
-	- Creates VPC, public/private subnets, NAT gateways, and route tables. Outputs subnet IDs and security group IDs for other roots.
-
-### Example file contract (module `rds`)
-
-`infra-deployment/backend-infra/modules/rds/variables.tf` — expected variables
+`infra-deployment/backend-infra/modules/rds/variables.tf` — expected inputs
 
 | Variable | Type | Description |
 |---|---:|---|
-| `subnet_ids` | `list(string)` | Private subnet IDs to place the DB in |
-| `db_username` | `string` | Admin DB username |
-| `db_password` | `string` (sensitive) | Admin password (store in secrets manager for prod) |
+| `subnet_ids` | `list(string)` | Private subnet IDs for DB placement |
+| `db_username` | `string` | DB admin username |
+| `db_password` | `string` (sensitive) | DB admin password (use Secrets Manager for prod) |
 
 `infra-deployment/backend-infra/modules/rds/outputs.tf`
 
 | Output | Description |
 |---|---|
-| `endpoint` | Connection endpoint for the DB (use in backend env or secrets) |
+| `endpoint` | RDS connection endpoint (use in backend env/secret) |
 
-### Backend service notes
+### Backend notes
 
-- `server/` contains the Node/Express backend and Prisma schema in `server/prisma/schema.prisma`.
-- For local development use a Docker Postgres, `prisma migrate dev`, and `prisma db seed` (seed files in `server/prisma/seedData`).
+- `server/` contains the API and the Prisma schema under `server/prisma/`.
+- Local dev: run Postgres in Docker, then `prisma migrate dev` and `prisma db seed` (seed files located in `server/prisma/seedData`).
 
-### CI / CD (example)
+### CI / CD (recommended)
 
-- `/.github/workflows/terraform.yml` (recommended)
-	- Stages: `lint` (terraform fmt / tflint), `plan` (terraform plan with `dev.tfvars`), `apply` (protected; manual for prod).
-- `/.github/workflows/frontend.yml` and `backend.yml` to build, test, and push artifacts (frontend -> S3; backend -> ECR).
+- `/.github/workflows/terraform.yml` — Lint, plan and (protected) apply for Terraform roots.
+- `/.github/workflows/frontend.yml` — Build frontend, run tests, and publish static assets to S3 or Vercel.
+- `/.github/workflows/backend.yml` — Build backend, run tests, build/push Docker image to ECR, and deploy.
 
-If you'd like, I can now generate the example `frontend-infra` and `network-infra` Terraform roots (runnable examples), add the sample GitHub Actions workflows, and remove the empty legacy folders. Confirm which of those to proceed with.
+If you'd like, I can now:
 
+- generate runnable `frontend-infra` and `network-infra` Terraform roots,
+- add the sample GitHub Actions workflows noted above, and
+- remove or add README redirects for any legacy empty infra folders.
 
-Backend Layer
+Tell me which of those you'd like me to create next.
 
-```
-┌─────────────────────────────────────────────────────────────────────────────────────────┐
-│                                    Backend Layer                                        │
-│                                                                                         │
-│  CI/CD (build & push)                                                                  │
-│    ┌────────────┐   push images  ┌───────────┐                                         │
-│    │ GitHub /   │ ─────────────▶ │   ECR     │                                         │
-│    │ Actions    │                 └───────────┘                                         │
-│    └────────────┘                      │                                                   │
-│                                         ▼                                                  │
-│  ┌──────────────────────────────┐   ┌──────────────────────────┐   ┌──────────────────┐  │
-│  │ App Service (ECS / EC2)      │──▶│ Prisma ORM / API Layer   │──▶│ RDS (Postgres)   │  │
-│  │ - env vars / secrets         │   │ - DB queries / services  │   └──────────────────┘  │
-│  └──────────────────────────────┘   └──────────────────────────┘                          │
-│         │                                                                                 │
-│         ▼                                                                                 │
-│      S3 (uploads, assets)                                                                 │
-└─────────────────────────────────────────────────────────────────────────────────────────┘
-```
+---
+
+## Quick links
+
+- Repo: https://github.com/EdhOID/inventory-management
+- Client: `client/`
+- Server: `server/`
+- Infra examples: `infra-deployment/`
+
 
